@@ -1,0 +1,241 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Functional Color Harmonizer</title>
+  <style>
+    :root{font-family:system-ui,-apple-system,Segoe UI,Roboto,'Helvetica Neue',Arial}
+    body{max-width:900px;margin:36px auto;padding:18px}
+    h1{font-size:1.4rem;margin-bottom:6px}
+    p{margin-top:0;color:#444}
+    .controls{display:flex;gap:12px;align-items:center;margin:18px 0}
+    input[type="text"]{padding:6px 8px;border-radius:6px;border:1px solid #ccc;width:140px}
+    .swatches{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-top:18px}
+    .swatch{border-radius:10px;padding:12px;min-height:100px;display:flex;flex-direction:column;justify-content:space-between;color:#fff;box-shadow:0 6px 18px rgba(0,0,0,0.08)}
+    .label{font-weight:600;text-shadow:0 1px 1px rgba(0,0,0,0.2)}
+    .hex{font-family:monospace;background:rgba(255,255,255,0.12);padding:6px;border-radius:6px;align-self:flex-start}
+    .muted{font-size:0.9rem;color:#666}
+    footer{margin-top:22px;font-size:0.9rem;color:#555}
+    @media (max-width:640px){.swatches{grid-template-columns:repeat(2,1fr)}}
+  </style>
+</head>
+<body>
+  <h1>Functional Color Harmonizer</h1>
+  <p>Select a base color (hex) and this tool will compute the complementary and two triadic colors using purely functional, immutable helpers.</p>
+
+  <div class="controls">
+    <input id="colorInput" type="color" value="#1f8fff" aria-label="Choose color">
+    <input id="hexInput" type="text" value="#1F8FFF" aria-label="Hex code">
+    <button id="randomBtn">Random</button>
+    <div class="muted">(You can type hex like <code>#AABBCC</code> or <code>AABBCC</code>)</div>
+  </div>
+
+  <div class="swatches">
+    <div id="baseSwatch" class="swatch">
+      <div>
+        <div class="label">Base</div>
+        <div id="baseHex" class="hex">#1F8FFF</div>
+      </div>
+      <div id="baseHsl" class="muted"></div>
+    </div>
+
+    <div id="complementarySwatch" class="swatch">
+      <div>
+        <div class="label">Complementary</div>
+        <div id="complementaryHex" class="hex">#000000</div>
+      </div>
+      <div id="complementaryHsl" class="muted"></div>
+    </div>
+
+    <div id="triadic1Swatch" class="swatch">
+      <div>
+        <div class="label">Triadic 1</div>
+        <div id="triadic1Hex" class="hex">#000000</div>
+      </div>
+      <div id="triadic1Hsl" class="muted"></div>
+    </div>
+
+    <div id="triadic2Swatch" class="swatch">
+      <div>
+        <div class="label">Triadic 2</div>
+        <div id="triadic2Hex" class="hex">#000000</div>
+      </div>
+      <div id="triadic2Hsl" class="muted"></div>
+    </div>
+  </div>
+
+  <footer>Pure functions: <code>hexToHsl</code>, <code>calculateHarmonies</code>, <code>hslToCss</code>. Only <code>updateColors</code> touches the DOM.</footer>
+
+  <script>
+    // -----------------------------
+    // Pure helper functions (no mutation)
+    // -----------------------------
+
+    // Accepts a 6-digit hex (with or without #). Returns [H, S, L]
+    const hexToHsl = (hex) => {
+      const clean = (String(hex)).replace(/^#/, '').trim();
+      if (!/^[0-9a-fA-F]{6}$/.test(clean)) throw new Error('Invalid hex');
+      const r = parseInt(clean.slice(0,2), 16) / 255;
+      const g = parseInt(clean.slice(2,4), 16) / 255;
+      const b = parseInt(clean.slice(4,6), 16) / 255;
+
+      const max = Math.max(r,g,b);
+      const min = Math.min(r,g,b);
+      const delta = max - min;
+
+      // Lightness
+      const l = (max + min) / 2;
+
+      // Saturation
+      const s = delta === 0 ? 0 : delta / (1 - Math.abs(2 * l - 1));
+
+      // Hue
+      let h = 0;
+      if (delta !== 0) {
+        switch (max) {
+          case r: h = ((g - b) / delta) % 6; break;
+          case g: h = ((b - r) / delta) + 2; break;
+          case b: h = ((r - g) / delta) + 4; break;
+        }
+        h = h * 60;
+        if (h < 0) h += 360;
+      }
+
+      // Return clean numeric array [H (0-360), S (0-100), L (0-100)]
+      return [Math.round(h), Math.round(s * 100), Math.round(l * 100)];
+    };
+
+    // Takes base HSL array and returns {complementary: [...], triadic1: [...], triadic2: [...]} (pure)
+    const calculateHarmonies = (baseHsl) => {
+      const [h, s, l] = baseHsl;
+      const rotate = (angle) => (h + angle) % 360;
+      const make = (newH) => [newH, s, l];
+
+      return Object.freeze({
+        complementary: make(rotate(180)),
+        triadic1: make(rotate(120)),
+        triadic2: make(rotate(240))
+      });
+    };
+
+    // Takes HSL array and returns CSS string like "hsl(200, 50%, 50%)"
+    const hslToCss = (hsl) => {
+      const [hh, ss, ll] = hsl;
+      return `hsl(${Math.round(hh)}, ${Math.round(ss)}%, ${Math.round(ll)}%)`;
+    };
+
+    // Helper: convert HSL to HEX for display (pure). Uses standard formulas.
+    const hslToHex = (hsl) => {
+      const [h, sPct, lPct] = hsl;
+      const s = sPct / 100;
+      const l = lPct / 100;
+
+      const c = (1 - Math.abs(2 * l - 1)) * s;
+      const x = c * (1 - Math.abs(((h / 60) % 2) - 1));
+      const m = l - c/2;
+      let r=0,g=0,b=0;
+      if (0 <= h && h < 60) { r = c; g = x; b = 0; }
+      else if (60 <= h && h < 120) { r = x; g = c; b = 0; }
+      else if (120 <= h && h < 180) { r = 0; g = c; b = x; }
+      else if (180 <= h && h < 240) { r = 0; g = x; b = c; }
+      else if (240 <= h && h < 300) { r = x; g = 0; b = c; }
+      else { r = c; g = 0; b = x; }
+
+      const toHex = (n) => {
+        const v = Math.round((n + m) * 255);
+        return v.toString(16).padStart(2, '0').toUpperCase();
+      };
+
+      return `#${toHex(r)}${toHex(g)}${toHex(b)}`;
+    };
+
+    // -----------------------------
+    // DOM sync function — the only function that touches the DOM
+    // It's written functionally: it reads values, computes using pure helpers, and updates DOM nodes.
+    // -----------------------------
+
+    const updateColors = () => {
+      try {
+        const colorInput = document.getElementById('colorInput');
+        const hexInput = document.getElementById('hexInput');
+
+        // Read current input value (allow either the color picker or the text input)
+        const rawHex = (hexInput.value || colorInput.value || '').trim();
+        // Normalize: if the text input is a short hex or missing '#', allow it.
+        const normalized = rawHex.replace(/^#/, '').toUpperCase();
+        if (!/^[0-9A-F]{6}$/.test(normalized)) return; // silently ignore invalid
+        const hex = `#${normalized}`;
+
+        // Keep the color input in sync with text input
+        if (colorInput.value.toUpperCase() !== hex) colorInput.value = hex;
+        if (hexInput.value.toUpperCase() !== hex) hexInput.value = hex;
+
+        // Use pure functions
+        const baseHsl = hexToHsl(hex);
+        const harmonies = calculateHarmonies(baseHsl);
+        const baseCss = hslToCss(baseHsl);
+
+        // Prepare mapping of nodes to values
+        const mapping = [
+          { swatchId: 'baseSwatch', hexId: 'baseHex', hslId: 'baseHsl', hsl: baseHsl },
+          { swatchId: 'complementarySwatch', hexId: 'complementaryHex', hslId: 'complementaryHsl', hsl: harmonies.complementary },
+          { swatchId: 'triadic1Swatch', hexId: 'triadic1Hex', hslId: 'triadic1Hsl', hsl: harmonies.triadic1 },
+          { swatchId: 'triadic2Swatch', hexId: 'triadic2Hex', hslId: 'triadic2Hsl', hsl: harmonies.triadic2 }
+        ];
+
+        // Update DOM nodes (textContent and style.backgroundColor)
+        mapping.forEach((entry) => {
+          const sw = document.getElementById(entry.swatchId);
+          const hexNode = document.getElementById(entry.hexId);
+          const hslNode = document.getElementById(entry.hslId);
+
+          const css = hslToCss(entry.hsl);
+          const displayHex = hslToHex(entry.hsl);
+
+          if (sw) sw.style.backgroundColor = css;
+          if (hexNode) hexNode.textContent = displayHex;
+          if (hslNode) hslNode.textContent = `hsl(${entry.hsl[0]}, ${entry.hsl[1]}%, ${entry.hsl[2]}%)`;
+
+          // Choose accessible text color (very simple): dark text for light L
+          const textColor = entry.hsl[2] > 60 ? '#111' : '#fff';
+          if (sw) sw.style.color = textColor;
+        });
+
+      } catch (err) {
+        // In this assignment we avoid throwing to the DOM; console for debugging
+        console.error(err);
+      }
+    };
+
+    // -----------------------------
+    // Wiring (only DOM event handlers) — still no stateful objects or classes
+    // -----------------------------
+    (function init() {
+      const colorInput = document.getElementById('colorInput');
+      const hexInput = document.getElementById('hexInput');
+      const randomBtn = document.getElementById('randomBtn');
+
+      // Sync when color picker changes
+      colorInput.addEventListener('input', () => {
+        hexInput.value = colorInput.value.toUpperCase();
+        updateColors();
+      });
+
+      // When text changes, apply if valid
+      hexInput.addEventListener('input', () => updateColors());
+
+      // Random color generator
+      randomBtn.addEventListener('click', () => {
+        const rand = Math.floor(Math.random()*0xFFFFFF).toString(16).padStart(6,'0').toUpperCase();
+        hexInput.value = `#${rand}`;
+        colorInput.value = `#${rand}`;
+        updateColors();
+      });
+
+      // Initial render
+      updateColors();
+    })();
+  </script>
+</body>
+</html>
